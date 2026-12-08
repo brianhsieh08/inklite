@@ -4172,13 +4172,13 @@ final class PenShapeHoldRecognizer: UIGestureRecognizer,
                                    UIGestureRecognizerDelegate {
 
     /// How long the pencil must rest before a shape is offered.
-    var holdDelay: TimeInterval = 0.55
+    var holdDelay: TimeInterval = 0.45
 
     /// Movement smaller than this counts as resting.
-    var restTolerance: CGFloat = 4
+    var restTolerance: CGFloat = 6
 
     /// Strokes shorter than this cannot be a shape.
-    var minimumPathLength: CGFloat = 44
+    var minimumPathLength: CGFloat = 30
 
     var onHold: (([CGPoint]) -> Void)?
     var onHoldCancelled: (() -> Void)?

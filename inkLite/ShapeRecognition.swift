@@ -57,18 +57,18 @@ enum ShapeRecognizer {
     struct Settings {
         /// A stroke shorter than this is never a shape. A deliberate small
         /// square or circle sits comfortably above it; a letter does not.
-        var minimumLength: CGFloat = 32
+        var minimumLength: CGFloat = 24
 
         /// The stroke must also span this much room in one direction.
-        var minimumExtent: CGFloat = 24
+        var minimumExtent: CGFloat = 18
 
-        var minimumSamples: Int = 5
+        var minimumSamples: Int = 4
 
         /// How good the best candidate has to be. Each penalty runs from 0
         /// (ideal) to 1 (as bad as allowed). The hold is a deliberate
         /// request, so this leans towards offering a plausible shape rather
         /// than leaving an imperfect one as freehand.
-        var minimumConfidence: CGFloat = 0.30
+        var minimumConfidence: CGFloat = 0.22
     }
 
     static func recognize(
@@ -176,7 +176,7 @@ enum ShapeRecognizer {
         let end = points[points.count - 1]
         let chord = ShapeGeometry.distance(start, end)
 
-        guard chord >= 24 else {
+        guard chord >= 18 else {
             return nil
         }
 
@@ -186,7 +186,7 @@ enum ShapeRecognizer {
         let travelled = penalty(
             length / chord,
             ideal: 1.03,
-            limit: 1.30
+            limit: 1.45
         )
 
         let deviation = maximumDeviation(
@@ -200,7 +200,7 @@ enum ShapeRecognizer {
         let wobble = penalty(
             deviation / max(chord * 0.012, 1.2),
             ideal: 1,
-            limit: 7
+            limit: 9
         )
 
         let confidence = 1 - max(travelled, wobble)
