@@ -4042,6 +4042,8 @@ final class ShapePreviewView: UIView {
     private var strokeWidth: CGFloat = 3
     private var baseBounds: CGRect = .zero
     private var basePath: CGPath?
+    /// The anchor point where the hold was first detected. Used for stretch calculations.
+    var holdAnchor: CGPoint = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
