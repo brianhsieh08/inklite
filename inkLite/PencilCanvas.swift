@@ -954,6 +954,13 @@ struct NotebookDocumentView: UIViewRepresentable {
 
             /// The history baseline that was pending when the stroke ended.
             var previousBaseline: Data?
+
+            /// The freehand stroke that was hidden when preview appeared.
+            /// Stored so it can be restored if the hold is cancelled.
+            var hiddenStroke: PKStroke?
+
+            /// The index where the hidden stroke was removed.
+            var hiddenStrokeIndex: Int?
         }
 
         private var pendingShapes: [UUID: PendingShape] = [:]
@@ -1941,20 +1948,51 @@ struct NotebookDocumentView: UIViewRepresentable {
                     + "\(String(format: "%.2f", Double(shape.confidence)))"
             )
 
+            // Find and hide the freehand stroke so only the clean preview is visible.
+            let drawing = item.canvas.drawing
+            var hiddenStroke: PKStroke?
+            var hiddenStrokeIndex: Int?
+            
+            if drawing.strokes.count > 0 {
+                // The freehand stroke should be the most recent one
+                let lastIndex = drawing.strokes.count - 1
+                let lastStroke = drawing.strokes[lastIndex]
+                let lastBounds = lastStroke.renderBounds
+                
+                // Check if this stroke overlaps with our recognized shape bounds
+                let target = bounds.insetBy(dx: -8, dy: -8)
+                let overlap = lastBounds.intersection(target)
+                if !overlap.isNull, overlap.width > 0, overlap.height > 0 {
+                    hiddenStroke = lastStroke
+                    hiddenStrokeIndex = lastIndex
+                    
+                    // Remove the freehand stroke from canvas
+                    var strokes = drawing.strokes
+                    strokes.remove(at: lastIndex)
+                    item.canvas.drawing = PKDrawing(strokes: strokes)
+                }
+            }
+
             pendingShapes[pageID] = PendingShape(
                 shape: shape,
-                strokeCountBefore: item.canvas.drawing.strokes.count,
+                strokeCountBefore: drawing.strokes.count,
                 bounds: bounds,
-                previousBaseline: nil
+                previousBaseline: nil,
+                hiddenStroke: hiddenStroke,
+                hiddenStrokeIndex: hiddenStrokeIndex
             )
 
-            // The freehand stroke is still inside PencilKit, so the clean
-            // shape is drawn above the ink until the pencil lifts.
+            // The freehand stroke is now hidden, so the clean shape is drawn above the ink.
             item.shapePreviewView.show(
                 ShapeGeometry.path(for: shape),
                 color: item.appearance.mapped(parent.penColor),
                 width: parent.penWidth
             )
+            
+            // Store the hold anchor for stretching calculations
+            if let anchor = samples.last {
+                item.shapePreviewView.holdAnchor = anchor
+            }
 
             shapeLog(
                 pageID: pageID,
@@ -4002,6 +4040,8 @@ final class ShapePreviewView: UIView {
     private var shapePath: CGPath?
     private var strokeColor: UIColor = .label
     private var strokeWidth: CGFloat = 3
+    private var baseBounds: CGRect = .zero
+    private var basePath: CGPath?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -4020,10 +4060,33 @@ final class ShapePreviewView: UIView {
 
     func show(_ path: CGPath, color: UIColor, width: CGFloat) {
         shapePath = path
+        basePath = path
+        baseBounds = path.boundingBoxOfPath
         strokeColor = color
         strokeWidth = width
 
         isHidden = false
+        setNeedsDisplay()
+    }
+
+    /// Updates the preview path by stretching from the original shape based on
+    /// the current pencil position relative to the hold anchor.
+    func updatePath(for currentPoint: CGPoint, holdAnchor: CGPoint) {
+        guard let basePath = basePath else { return }
+
+        let dx = currentPoint.x - holdAnchor.x
+        let dy = currentPoint.y - holdAnchor.y
+
+        // Stretch the shape proportionally based on drag distance from anchor
+        let scaleX = baseBounds.width > 0 ? 1 + dx / baseBounds.width : 1
+        let scaleY = baseBounds.height > 0 ? 1 + dy / baseBounds.height : 1
+
+        var transform = CGAffineTransform.identity
+        transform = transform.translatedBy(x: baseBounds.midX, y: baseBounds.midY)
+        transform = transform.scaledBy(x: max(0.3, scaleX), y: max(0.3, scaleY))
+        transform = transform.translatedBy(x: -baseBounds.midX, y: -baseBounds.midY)
+
+        shapePath = basePath.copy(using: &transform)
         setNeedsDisplay()
     }
 
@@ -4033,6 +4096,8 @@ final class ShapePreviewView: UIView {
         }
 
         shapePath = nil
+        basePath = nil
+        baseBounds = .zero
         isHidden = true
         setNeedsDisplay()
     }
@@ -4172,17 +4237,24 @@ final class PenShapeHoldRecognizer: UIGestureRecognizer,
                                    UIGestureRecognizerDelegate {
 
     /// How long the pencil must rest before a shape is offered.
-    var holdDelay: TimeInterval = 0.45
+    var holdDelay: TimeInterval = 0.5
 
-    /// Movement smaller than this counts as resting.
-    var restTolerance: CGFloat = 6
+    /// Movement smaller than this counts as resting. Lower = more sensitive.
+    var restTolerance: CGFloat = 3
 
-    /// Strokes shorter than this cannot be a shape.
-    var minimumPathLength: CGFloat = 30
+    /// During an active hold, allow more drift without cancelling (for stretching).
+    var driftTolerance: CGFloat = 15
+
+    /// Strokes shorter than this cannot be a shape. Lower = more sensitive.
+    var minimumPathLength: CGFloat = 15
 
     var onHold: (([CGPoint]) -> Void)?
     var onHoldCancelled: (() -> Void)?
     var onStrokeEnded: (() -> Void)?
+
+    /// Called when the pencil moves during an active hold, enabling real-time
+    /// preview stretching. Parameter is the current pencil location.
+    var onHoldMoved: ((CGPoint) -> Void)?
 
     /// Reports one stage of the pause to the page's diagnostics.
     var onDiagnostic: ((String) -> Void)?
@@ -4295,12 +4367,20 @@ final class PenShapeHoldRecognizer: UIGestureRecognizer,
             return
         }
 
-        guard ShapeGeometry.distance(anchor, current) > restTolerance else {
+        let distance = ShapeGeometry.distance(anchor, current)
+
+        // If we're in an active hold, report movement for preview stretching
+        // regardless of distance (allows fine adjustment while holding).
+        if hasHeld {
+            onHoldMoved?(current)
+        }
+
+        // Movement larger than tolerance means the user is writing again:
+        // the pause is over and a shape that was already offered is withdrawn.
+        guard distance > restTolerance else {
             return
         }
 
-        // The pencil is writing again: the pause is over and a shape that
-        // was already offered is withdrawn until the next pause.
         if hasHeld {
             hasHeld = false
             onHoldCancelled?()

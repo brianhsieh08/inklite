@@ -14,15 +14,10 @@ enum ShapeDiagnostics {
     /// Shows the on-page HUD and prints each stage.
     static let isEnabled = true
 
-    /// Writes one stage to the debug console.
+    /// Writes one stage to the debug console — disabled (HUD only).
     static func console(_ message: String, pageID: UUID) {
-        guard isEnabled else {
-            return
-        }
-
-        let page = String(pageID.uuidString.prefix(4))
-
-        print("[InkLite shape \(page)] \(message)")
+        // Console logging removed; use HUD only.
+        return
     }
 }
 
