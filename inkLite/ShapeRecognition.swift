@@ -68,7 +68,7 @@ enum ShapeRecognizer {
         /// (ideal) to 1 (as bad as allowed). The hold is a deliberate
         /// request, so this leans towards offering a plausible shape rather
         /// than leaving an imperfect one as freehand.
-        var minimumConfidence: CGFloat = 0.22
+        var minimumConfidence: CGFloat = 0.20
     }
 
     static func recognize(
@@ -117,7 +117,7 @@ enum ShapeRecognizer {
         func adjusted(_ shape: RecognizedShape) -> CGFloat {
             switch shape.kind {
             case .rectangle, .square, .triangle:
-                return shape.confidence + 0.08
+                return shape.confidence + 0.15
 
             default:
                 return shape.confidence
@@ -267,7 +267,7 @@ enum ShapeRecognizer {
         let shaftLength = ShapeGeometry.length(of: shaft)
         let chord = ShapeGeometry.distance(start, tip)
 
-        guard shaftLength >= 30 else {
+        guard shaftLength >= 24 else {
             return nil
         }
 
@@ -518,8 +518,8 @@ enum ShapeRecognizer {
         // A hand-drawn loop is uneven, so these bars sit where a box or a
         // blob still fails but a wobbly loop still passes.
         let roundness = max(
-            penalty(meanError, ideal: 0.05, limit: 0.22 + slack * 0.6),
-            penalty(maximumError, ideal: 0.14, limit: 0.38 + slack)
+            penalty(meanError, ideal: 0.05, limit: 0.18 + slack * 0.6),
+            penalty(maximumError, ideal: 0.14, limit: 0.30 + slack)
         )
 
         // A loop goes round its centre evenly; a scribbled blob jumps in and
@@ -527,7 +527,7 @@ enum ShapeRecognizer {
         let jagged = penalty(
             radialJitter(points, center: fit.center),
             ideal: 0.10,
-            limit: 0.30
+            limit: 0.22
         )
 
         // A fitted ellipse grows until it reaches the corners of a box, so
@@ -554,8 +554,8 @@ enum ShapeRecognizer {
         let filled = enclosed / max(.pi * fit.a * fit.b, 1)
 
         let fill = max(
-            shortfall(filled, ideal: 0.86, limit: 0.55),
-            penalty(filled, ideal: 1.06, limit: 1.22)
+            shortfall(filled, ideal: 0.90, limit: 0.60),
+            penalty(filled, ideal: 1.06, limit: 1.18)
         )
 
         let confidence = 1 - max(
@@ -571,9 +571,9 @@ enum ShapeRecognizer {
         }
 
         // A hand-drawn circle is often a little long. Staying out of round
-        // by up to about a third still counts as a circle; a deliberate
+        // by up to about a quarter still counts as a circle; a deliberate
         // oval is well past that.
-        if longest <= shortest * 1.30 {
+        if longest <= shortest * 1.25 {
             let radius = (fit.a + fit.b) / 2
 
             return RecognizedShape(
@@ -697,8 +697,8 @@ enum ShapeRecognizer {
                 ideal: tolerance * 0.45,
                 limit: tolerance
             ),
-            shortfall(minimumCoverage, ideal: 0.80, limit: 0.35),
-            shortfall(filled, ideal: 0.86, limit: 0.68)
+            shortfall(minimumCoverage, ideal: 0.82, limit: 0.38),
+            shortfall(filled, ideal: 0.90, limit: 0.72)
         )
 
         guard confidence > 0.001 else {

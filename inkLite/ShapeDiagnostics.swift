@@ -11,8 +11,8 @@ import UIKit
 /// console traffic; the feature itself does not read either.
 enum ShapeDiagnostics {
 
-    /// Shows the on-page HUD and prints each stage.
-    static let isEnabled = true
+    /// Shows the on-page HUD and prints each stage — DISABLED.
+    static let isEnabled = false
 
     /// Writes one stage to the debug console — disabled (HUD only).
     static func console(_ message: String, pageID: UUID) {

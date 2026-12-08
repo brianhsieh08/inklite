@@ -1266,6 +1266,10 @@ struct NotebookDocumentView: UIViewRepresentable {
                 self?.scheduleShapeCommit(pageID: page.id)
             }
 
+            shapeHold.onHoldMoved = { [weak self] point in
+                self?.updateShapePreview(pageID: page.id, point: point)
+            }
+
             shapeHold.onDiagnostic = { [weak self] message in
                 self?.shapeLog(pageID: page.id, message)
             }
@@ -1999,6 +2003,12 @@ struct NotebookDocumentView: UIViewRepresentable {
                 "preview shown",
                 "strokes: \(item.canvas.drawing.strokes.count)"
             )
+        }
+
+        /// Updates the shape preview while the user drags during an active hold.
+        private func updateShapePreview(pageID: UUID, point: CGPoint) {
+            guard let item = components[pageID] else { return }
+            item.shapePreviewView.updatePath(for: point, holdAnchor: item.shapePreviewView.holdAnchor)
         }
 
         /// Applies a pending shape once its stroke has been committed.
