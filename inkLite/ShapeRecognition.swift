@@ -513,13 +513,14 @@ enum ShapeRecognizer {
         // A missing piece of the loop also makes the least-squares fit less
         // accurate, so the bars widen with the gap instead of punishing the
         // user for not closing the circle perfectly.
-        let slack = min(0.12, gapRatio * 0.5)
+        let slack = min(0.15, gapRatio * 0.6)
 
         // A hand-drawn loop is uneven, so these bars sit where a box or a
         // blob still fails but a wobbly loop still passes.
+        // Relaxed limits for more permissive circle detection.
         let roundness = max(
-            penalty(meanError, ideal: 0.05, limit: 0.18 + slack * 0.6),
-            penalty(maximumError, ideal: 0.14, limit: 0.30 + slack)
+            penalty(meanError, ideal: 0.05, limit: 0.25 + slack * 0.8),
+            penalty(maximumError, ideal: 0.14, limit: 0.40 + slack)
         )
 
         // A loop goes round its centre evenly; a scribbled blob jumps in and
@@ -527,23 +528,24 @@ enum ShapeRecognizer {
         let jagged = penalty(
             radialJitter(points, center: fit.center),
             ideal: 0.10,
-            limit: 0.22
+            limit: 0.30
         )
 
         // A fitted ellipse grows until it reaches the corners of a box, so
         // the fit alone cannot tell a box from a long oval. Where the loop
         // turns, however, is unmistakable: a loop turns a little at every
         // step, while a box or a triangle turns almost everything at one.
+        // Relaxed corner limit for hand-drawn circles with slight corners.
         let corners = penalty(
             sharpestTurn(points) * 180 / .pi,
             ideal: 42,
-            limit: 80
+            limit: 95
         )
 
         let longest = max(fit.a, fit.b)
         let shortest = min(fit.a, fit.b)
 
-        guard shortest >= 9 else {
+        guard shortest >= 8 else {
             return nil
         }
 
@@ -553,9 +555,10 @@ enum ShapeRecognizer {
         let enclosed = abs(ShapeGeometry.area(of: points))
         let filled = enclosed / max(.pi * fit.a * fit.b, 1)
 
+        // Widened fill range for more permissive circle detection.
         let fill = max(
-            shortfall(filled, ideal: 0.90, limit: 0.60),
-            penalty(filled, ideal: 1.06, limit: 1.18)
+            shortfall(filled, ideal: 0.85, limit: 0.50),
+            penalty(filled, ideal: 1.10, limit: 1.25)
         )
 
         let confidence = 1 - max(
