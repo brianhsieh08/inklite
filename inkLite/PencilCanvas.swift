@@ -955,11 +955,7 @@ struct NotebookDocumentView: UIViewRepresentable {
             /// The history baseline that was pending when the stroke ended.
             var previousBaseline: Data?
 
-            /// The freehand stroke that was hidden when preview appeared.
-            /// Stored so it can be restored if the hold is cancelled.
-            var hiddenStroke: PKStroke?
-
-            /// The index where the hidden stroke was removed.
+            /// The index of the freehand stroke in the drawing (recorded when it appears).
             var hiddenStrokeIndex: Int?
         }
 
@@ -1821,32 +1817,22 @@ struct NotebookDocumentView: UIViewRepresentable {
                     "strokes: \(canvasView.drawing.strokes.count) (had \(pending.strokeCountBefore))"
                 )
 
-                // The freehand stroke just got added. Hide it so only the clean preview shows.
+                // The freehand stroke just got added. Record its index so we can
+                // replace it on commit. Do NOT remove it — the preview overlays it.
                 if canvasView.drawing.strokes.count > pending.strokeCountBefore,
-                   pending.hiddenStroke == nil {
+                   pending.hiddenStrokeIndex == nil {
                     let newStrokeIndex = pending.strokeCountBefore
                     if newStrokeIndex < canvasView.drawing.strokes.count {
-                        let newStroke = canvasView.drawing.strokes[newStrokeIndex]
-                        let newBounds = newStroke.renderBounds
-                        let target = pending.bounds.insetBy(dx: -8, dy: -8)
-                        let overlap = newBounds.intersection(target)
-                        if !overlap.isNull, overlap.width > 0, overlap.height > 0 {
-                            var strokes = canvasView.drawing.strokes
-                            strokes.remove(at: newStrokeIndex)
-                            canvasView.drawing = PKDrawing(strokes: strokes)
-                            
-                            // Update the pending shape with the hidden stroke info
-                            pendingShapes[id] = PendingShape(
-                                shape: pending.shape,
-                                strokeCountBefore: pending.strokeCountBefore,
-                                bounds: pending.bounds,
-                                previousBaseline: pending.previousBaseline,
-                                hiddenStroke: newStroke,
-                                hiddenStrokeIndex: newStrokeIndex
-                            )
-                            
-                            shapeLog(pageID: id, "hidden freehand stroke", "index \(newStrokeIndex)")
-                        }
+                        // Update the pending shape with the freehand stroke index
+                        pendingShapes[id] = PendingShape(
+                            shape: pending.shape,
+                            strokeCountBefore: pending.strokeCountBefore,
+                            bounds: pending.bounds,
+                            previousBaseline: pending.previousBaseline,
+                            hiddenStrokeIndex: newStrokeIndex
+                        )
+
+                        shapeLog(pageID: id, "recorded freehand stroke", "index \(newStrokeIndex)")
                     }
                 }
             }
@@ -1991,7 +1977,6 @@ struct NotebookDocumentView: UIViewRepresentable {
                 strokeCountBefore: strokeCountBefore,
                 bounds: bounds,
                 previousBaseline: nil,
-                hiddenStroke: nil,
                 hiddenStrokeIndex: nil
             )
 
@@ -2053,10 +2038,9 @@ struct NotebookDocumentView: UIViewRepresentable {
                     + " (had \(pending.strokeCountBefore))"
             )
 
-            // PencilKit adds the finished stroke a moment after the touch
-            // ends, so a missing stroke is retried rather than dropped.
-            guard drawing.strokes.count > pending.strokeCountBefore,
-                  let index = strokeIndex(for: pending, in: drawing) else {
+            // Use the recorded freehand stroke index directly
+            guard let index = pending.hiddenStrokeIndex,
+                  index < drawing.strokes.count else {
                 guard attempt < 12 else {
                     shapeLog(pageID: pageID, "stroke never appeared")
                     abandonPendingShape(pageID: pageID, pending: pending)
@@ -2274,16 +2258,9 @@ struct NotebookDocumentView: UIViewRepresentable {
             if let pending = pendingShapes.removeValue(forKey: pageID) {
                 shapeLog(pageID: pageID, "pending discarded")
 
-                // Restore the hidden freehand stroke if it was removed
-                if let hiddenStroke = pending.hiddenStroke,
-                   let hiddenIndex = pending.hiddenStrokeIndex,
-                   let item = components[pageID] {
-                    var strokes = item.canvas.drawing.strokes
-                    let insertIndex = min(hiddenIndex, strokes.count)
-                    strokes.insert(hiddenStroke, at: insertIndex)
-                    item.canvas.drawing = PKDrawing(strokes: strokes)
-                    shapeLog(pageID: pageID, "restored freehand stroke", "index \(insertIndex)")
-                }
+                // No hidden stroke to restore since we no longer remove it
+                // Just clear the preview
+                shapeLog(pageID: pageID, "cleared preview")
             }
 
             components[pageID]?.shapePreviewView.clear()
@@ -2297,16 +2274,7 @@ struct NotebookDocumentView: UIViewRepresentable {
         ) {
             shapeLog(pageID: pageID, "pending abandoned")
 
-            // Restore the hidden freehand stroke if it was removed
-            if let hiddenStroke = pending.hiddenStroke,
-               let hiddenIndex = pending.hiddenStrokeIndex,
-               let item = components[pageID] {
-                var strokes = item.canvas.drawing.strokes
-                let insertIndex = min(hiddenIndex, strokes.count)
-                strokes.insert(hiddenStroke, at: insertIndex)
-                item.canvas.drawing = PKDrawing(strokes: strokes)
-                shapeLog(pageID: pageID, "restored freehand stroke", "index \(insertIndex)")
-            }
+            // No hidden stroke to restore since we no longer remove it
 
             discardPendingShape(pageID: pageID)
 
@@ -2331,16 +2299,7 @@ struct NotebookDocumentView: UIViewRepresentable {
                     continue
                 }
 
-                // Restore the hidden freehand stroke if it was removed
-                if let hiddenStroke = pending.hiddenStroke,
-                   let hiddenIndex = pending.hiddenStrokeIndex,
-                   let item = components[pageID] {
-                    var strokes = item.canvas.drawing.strokes
-                    let insertIndex = min(hiddenIndex, strokes.count)
-                    strokes.insert(hiddenStroke, at: insertIndex)
-                    item.canvas.drawing = PKDrawing(strokes: strokes)
-                    shapeLog(pageID: pageID, "restored freehand stroke", "index \(insertIndex)")
-                }
+                // No hidden stroke to restore since we no longer remove it
 
                 components[pageID]?.shapePreviewView.clear()
 
@@ -4124,21 +4083,34 @@ final class ShapePreviewView: UIView {
     }
 
     /// Updates the preview path by stretching from the original shape based on
-    /// the current pencil position relative to the hold anchor.
+    /// the current pencil position relative to the shape center.
+    /// Moving AWAY from center = larger, moving TOWARD center = smaller.
     func updatePath(for currentPoint: CGPoint, holdAnchor: CGPoint) {
         guard let basePath = basePath else { return }
 
-        let dx = currentPoint.x - holdAnchor.x
-        let dy = currentPoint.y - holdAnchor.y
+        // Shape center is the center of the original bounding box
+        let center = CGPoint(x: baseBounds.midX, y: baseBounds.midY)
 
-        // Stretch the shape proportionally based on drag distance from anchor
-        let scaleX = baseBounds.width > 0 ? 1 + dx / baseBounds.width : 1
-        let scaleY = baseBounds.height > 0 ? 1 + dy / baseBounds.height : 1
+        // Distance from center to hold anchor (initial hold position)
+        let holdVector = CGVector(dx: holdAnchor.x - center.x, dy: holdAnchor.y - center.y)
+        let holdDist = hypot(holdVector.dx, holdVector.dy)
+
+        // Distance from center to current pencil position
+        let currentVector = CGVector(dx: currentPoint.x - center.x, dy: currentPoint.y - center.y)
+        let currentDist = hypot(currentVector.dx, currentVector.dy)
+
+        // Scale factor: >1 means larger, <1 means smaller
+        // If holdDist is 0 (hold at center), use a small epsilon
+        let baseDist = max(holdDist, 1)
+        let scale = currentDist / baseDist
+
+        // Clamp scale to reasonable range
+        let clampedScale = max(0.3, min(3.0, scale))
 
         var transform = CGAffineTransform.identity
-        transform = transform.translatedBy(x: baseBounds.midX, y: baseBounds.midY)
-        transform = transform.scaledBy(x: max(0.3, scaleX), y: max(0.3, scaleY))
-        transform = transform.translatedBy(x: -baseBounds.midX, y: -baseBounds.midY)
+        transform = transform.translatedBy(x: center.x, y: center.y)
+        transform = transform.scaledBy(x: clampedScale, y: clampedScale)
+        transform = transform.translatedBy(x: -center.x, y: -center.y)
 
         shapePath = basePath.copy(using: &transform)
         setNeedsDisplay()
@@ -4423,17 +4395,12 @@ final class PenShapeHoldRecognizer: UIGestureRecognizer,
 
         let distance = ShapeGeometry.distance(anchor, current)
 
-        // If we're in an active hold, report movement for preview stretching
-        // and use the larger driftTolerance so the preview stretches without cancelling.
+        // If we're in an active hold, report movement for preview stretching.
+        // Do NOT cancel for small movements — user can move freely to stretch.
+        // Only large movements (>15pt from hold anchor) should cancel, but that's
+        // handled by the caller if needed. Here we just report movement.
         if hasHeld {
             onHoldMoved?(current)
-            guard distance > driftTolerance else {
-                return
-            }
-            hasHeld = false
-            onHoldCancelled?()
-            restAnchor = current
-            scheduleRest()
             return
         }
 
